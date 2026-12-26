@@ -127,8 +127,87 @@
       
 <header class="journal-intro">
   <h1>Wakatatsu<em>-yo</em></h1>
-  <div class="intro-text"><p>记录学习、项目与生活中的思考。慢慢写，慢慢整理。</p>
+  
+    <style>
+  .intro-verse {
+    display: grid;
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
+  }
+  .verse-line {
+    display: block;
+    justify-self: center;
+    max-width: 100%;
+    font: italic 500 clamp(1.1rem, 5vw, 1.55rem)/1.45 var(--display);
+    letter-spacing: .018em;
+    color: var(--secondary);
+    text-wrap: balance;
+  }
+  .verse-note {
+     
+    margin-bottom: -3.2rem;
+    padding-top: .5rem;
+    color: var(--content);
+    font: .91rem/1.6 var(--display);
+    letter-spacing: .05em;
+    word-break: normal;
+    visibility: hidden;
+    opacity: 0;
+  }
+  .verse-note cite {
+    display: block;
+    color: var(--secondary);
+    font: .78rem/1.65 var(--body);
+    letter-spacing: .035em;
+  }
+  @media (max-width: 355px) {
+    .verse-note { margin-bottom: -2.4rem; }
+  }
+  .verse-line[aria-expanded="true"] + .verse-note,
+  .intro-verse:hover .verse-line:not([aria-expanded]) + .verse-note,
+  .verse-line:not([aria-expanded]):focus + .verse-note {
+    visibility: visible;
+    opacity: 1;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .verse-note { transition: opacity .18s ease, visibility .18s; }
+  }
+</style>
+<div class="intro-text intro-verse">
+  <button class="verse-line" type="button" lang="it" aria-describedby="verse-note" aria-controls="verse-note">E quindi uscimmo a riveder le stelle.</button>
+  <div id="verse-note" class="verse-note" role="tooltip">
+    于是，我们走了出来，重见繁星。
+    <cite>—— 但丁《神曲·地狱篇》第三十四歌</cite>
+  </div>
 </div>
+<script>
+  (() => {
+    const verse = document.querySelector('.intro-verse');
+    const line = verse.querySelector('.verse-line');
+    const show = visible => line.setAttribute('aria-expanded', String(visible));
+    show(false);
+    verse.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'mouse') show(true);
+    });
+    verse.addEventListener('pointerleave', event => {
+      if (event.pointerType === 'mouse' && !line.matches(':focus-visible')) show(false);
+    });
+    line.addEventListener('focus', () => {
+      if (line.matches(':focus-visible')) show(true);
+    });
+    line.addEventListener('blur', () => show(false));
+    line.addEventListener('click', () => show(line.getAttribute('aria-expanded') !== 'true'));
+    document.addEventListener('pointerdown', event => {
+      if (!verse.contains(event.target)) show(false);
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') show(false);
+    });
+  })();
+</script>
+
+  
 </header>
 
 
