@@ -34,6 +34,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/assemble.py "$RUNNER_TEMP/site"
+      - name: Verify selected 1080p playback copies on Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/originals.py "$RUNNER_TEMP/site"
       - uses: actions/upload-pages-artifact@v4
         with:
           path: ${{ runner.temp }}/site
