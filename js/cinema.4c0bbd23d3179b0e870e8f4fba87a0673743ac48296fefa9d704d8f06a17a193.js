@@ -8,6 +8,10 @@ const notice=s=>{$('notice').textContent=s;$('notice').hidden=!s};
 const items=await fetch(root.dataset.program,{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error();return r.json()});
 const premiere=items.find(f=>f.lock), release=Date.parse(premiere?.lock.date);
 let selected, ready=false, timer, unlocking=false, frame=0, blob, launched=false, pending, playing=false, tries=0, stream;
+const quality=$('quality'), levels={auto:-1,lite:0,hd:1};
+const saved=read('quality');
+quality.value=Object.hasOwn(levels,saved)?saved:'auto';
+let lastChapter=-1, lastSave=-1, waitingTimer;
 const locked=f=>!!f.lock&&!ready;
 const last=f=>{const n=Number(read(f.year));return n>5&&n<f.seconds-6?n:0};
 function updateLabel(f){
@@ -18,7 +22,8 @@ function updateLabel(f){
 for(const film of items){
  const b=document.createElement('button');
  b.className='reel';b.type='button';
- const img=new Image();img.alt='';img.src=path+film.year+'.jpg';img.width=320;img.height=180;
+ const img=new Image();img.alt='';img.loading='lazy';img.fetchPriority='low';img.decoding='async';
+ img.src=path+film.year+'-thumb.jpg';img.width=320;img.height=180;
  const line=document.createElement('span'),yr=document.createElement('em'),label=document.createElement('small'),name=document.createElement('strong');
  yr.textContent=film.year;name.textContent=film.title;
  line.append(yr,label);b.append(img,line,name);
@@ -28,6 +33,8 @@ for(const film of items){
 function entrance(){
  $('screen').hidden=false;movie.hidden=true;
  $('curtain').src=path+selected.year+'.jpg';
+ $('qualityPicker').hidden=!!selected.lock;
+ lastChapter=-1;
  const wait=locked(selected);
  $('countdown').hidden=!wait;document.querySelector('.entrance').hidden=wait;
  $('chapterBtn').hidden=wait;$('ticketBtn').hidden=!wait;
@@ -39,14 +46,15 @@ function entrance(){
 }
 function remember(){
  if(!selected||!launched||!playing||movie.readyState===0)return;
- write(selected.year,movie.ended?0:Math.floor(movie.currentTime));updateLabel(selected);
+ lastSave=movie.ended?0:Math.floor(movie.currentTime);
+ write(selected.year,lastSave);updateLabel(selected);
 }
 function menu(open){
  $('chapters').hidden=!open;$('chapterBtn').setAttribute('aria-expanded',String(open));
  $('chapterBtn').lastElementChild.textContent=open?'−':'＋';
 }
 function choose(f,scroll=false){
- remember();frame++;launched=false;playing=false;
+ remember();frame++;launched=false;playing=false;lastSave=-1;clearTimeout(waitingTimer);
  pending?.abort();pending=null;stream?.destroy();stream=null;movie.pause();movie.removeAttribute('src');movie.load();
  if(blob){URL.revokeObjectURL(blob);blob=null}
  selected=f;notice('');menu(false);$('play').disabled=false;$('screen').classList.remove('premiere-open');
@@ -93,28 +101,38 @@ async function premiereURL(f,signal){
  }
  return fallback(f,signal);
 }
-async function start(at){
+function playlist(f){
+ const file=quality.value==='auto'?'master.m3u8':quality.value+'/index.m3u8';
+ return path+f.year+'/'+file;
+}
+async function start(at,autoplay=true){
  if(locked(selected)||pending)return;
  const f=selected,token=frame;
  try{
   if(!launched){
     pending=new AbortController();$('play').disabled=true;
     if(f.lock)notice('正在准备跨年场…');
-    const url=f.lock?await premiereURL(f,pending.signal):path+f.year+'/index.m3u8';
+    const url=f.lock?await premiereURL(f,pending.signal):playlist(f);
     if(token!==frame)return;
     if(!f.lock&&window.Hls?.isSupported()){
       stream?.destroy();
-      stream=new Hls({startPosition:at,maxBufferLength:22,backBufferLength:22});
+      // Start with a small segment and estimate bandwidth before moving up to HD.
+      stream=new Hls({startPosition:at,startLevel:Math.max(0,levels[quality.value]),
+        testBandwidth:false,maxBufferLength:45,maxMaxBufferLength:65,backBufferLength:20,
+        capLevelOnFPSDrop:true,fpsDroppedMonitoringThreshold:.08});
+      stream.on(Hls.Events.MANIFEST_PARSED,()=>{
+        if(token===frame&&quality.value!=='auto')stream.loadLevel=levels[quality.value];
+      });
       stream.on(Hls.Events.ERROR,(_,e)=>{
        if(e.fatal&&token===frame){stream?.destroy();stream=null;launched=false;entrance();notice('影片加载失败，请重新播放。')}
       });
-      stream.attachMedia(movie);stream.loadSource(url);
+      stream.attachMedia(movie);stream.loadSource(path+f.year+'/master.m3u8');
     }else movie.src=url;
     launched=true;pending=null;$('play').disabled=false;
   }
   notice('');$('screen').hidden=true;movie.hidden=false;
   movie.currentTime=at;
-  await movie.play();
+  if(autoplay)await movie.play();
  }catch(err){
   if(token!==frame)return;
   pending=null;$('play').disabled=false;
@@ -124,22 +142,36 @@ async function start(at){
 }
 $('play').onclick=()=>start(last(selected));
 $('chapterBtn').onclick=()=>menu($('chapters').hidden);
-$('surprise').onclick=()=>{
- const pool=items.filter(f=>!locked(f));
- if(!pool.length)return;
- const f=pool[Math.floor(Math.random()*pool.length)];
- choose(f,true);const n=Math.floor(Math.random()*f.chapters.length);
- menu(true);start(f.chapters[n][0]);
+quality.onchange=()=>{
+ write('quality',quality.value);
+ if(!launched||selected.lock)return;
+ if(stream){
+  if(stream.levels.length)stream.nextLevel=levels[quality.value];
+ }else{
+  // Native HLS exposes no level selector. Reopen the selected playlist in place.
+  const at=movie.currentTime, resume=!movie.paused;
+  remember();launched=false;playing=false;
+  start(at,resume);
+ }
 };
-movie.onplaying=()=>{notice('');playing=true};
+movie.onwaiting=()=>{
+ clearTimeout(waitingTimer);
+ waitingTimer=setTimeout(()=>{
+  if(launched&&!movie.paused&&movie.readyState<3)
+   notice(quality.value==='hd'&&!selected.lock?'正在缓冲，可切换到「流畅 360p」':'正在缓冲…');
+ },1200);
+};
+movie.onplaying=()=>{clearTimeout(waitingTimer);notice('');playing=true};
 movie.onerror=()=>{if(launched&&movie.getAttribute('src')){launched=false;entrance();notice('影片加载失败，请重新播放。')}};
-movie.onpause=remember;window.addEventListener('pagehide',remember);
+movie.onpause=()=>{clearTimeout(waitingTimer);if(launched){remember();notice('')}};
+window.addEventListener('pagehide',remember);
 movie.ontimeupdate=()=>{
  if(!launched)return;
  const now=movie.currentTime;
- if(playing&&Math.floor(now)%4===0)remember();
+ if(playing&&Math.abs(now-lastSave)>=4)remember();
  const i=selected.chapters.findLastIndex(c=>c[0]<=now+.02);
- if(i>=0){
+ if(i>=0&&i!==lastChapter){
+  lastChapter=i;
   $('nowText').textContent=selected.year+'　/　'+pad(i+1)+'　'+selected.chapters[i][1];
   Array.from($('chapters').children).forEach((el,j)=>i===j?el.setAttribute('aria-current','true'):el.removeAttribute('aria-current'));
  }
@@ -161,7 +193,7 @@ async function unlock(){
    const {openEnvelope}=await import('/films/unseal.js');
    premiere.key=await openEnvelope(premiere.lock);
    ready=true;clearInterval(timer);$('ticket').close();updateLabel(premiere);
-   $('midnight').textContent='2026 · 跨年场已开映';$('surprise').disabled=false;
+   $('midnight').textContent='2026 · 跨年场已开映';
    if(selected===premiere){
     choose(premiere);$('screen').classList.add('premiere-open');
     $('nowText').textContent='新年好，欢迎来看 2027 年的第一场电影。';
@@ -172,7 +204,6 @@ async function unlock(){
  }finally{unlocking=false}
 }
 $('midnight').onclick=()=>choose(premiere,true);
-$('surprise').disabled=items.every(locked);
 choose(items.find(f=>'#'+f.year===location.hash)||items.filter(f=>!locked(f)).at(-1)||items[0]);
 if(premiere){timer=setInterval(tick,500);tick()}
 window.addEventListener('hashchange',()=>{const f=items.find(i=>'#'+i.year===location.hash);if(f)choose(f,true)});
@@ -180,10 +211,13 @@ $('ticketBtn').onclick=()=>{
  const number=read('ticket')||'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[Math.floor(26*Math.random())]+' '+pad(1+Math.floor(26*Math.random()));
  write('ticket',number);$('seatNo').textContent=number;$('ticketBtn').textContent='我的跨年票';$('ticket').showModal();
 };
-$('saveTicket').onclick=()=>{
+$('saveTicket').onclick=async()=>{
+ const poster=$('curtain');
+ try{await poster.decode()}catch{notice('海报尚未加载，请稍后再保存票根。');return}
+ if(selected!==premiere)return;
  const c=document.createElement('canvas');c.width=1080;c.height=1420;
  const ctx=c.getContext('2d');ctx.fillStyle='#10232a';ctx.fillRect(0,0,1080,1420);
- ctx.drawImage(premiere.button.querySelector('img'),0,0,1080,608);
+ ctx.drawImage(poster,0,0,1080,608);
  ctx.fillStyle='#f8e8cb';ctx.font='34px Georgia';ctx.fillText('WAKATATSU-YO    /    ADMIT ONE',74,710);
  ctx.font='62px serif';ctx.fillText('跨年首映　·　自由座 '+$('seatNo').textContent,74,853);
  ctx.font='42px serif';ctx.fillText('2027.01.01　00:00　北京时间',74,955);
