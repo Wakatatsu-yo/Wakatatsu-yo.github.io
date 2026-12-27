@@ -11,10 +11,14 @@ import time
 
 def segment(movie, folder, ffmpeg='ffmpeg'):
     folder.mkdir()
+    # Keep the same time base across 30/60 fps switches. Version the media URLs
+    # so a cached initialization segment never interprets the new timestamps.
     subprocess.run([ffmpeg, '-nostdin', '-loglevel', 'error', '-i', str(movie.resolve()),
                     '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-map_metadata', '-1',
                     '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_playlist_type', 'vod',
-                    '-hls_time', '4', '-hls_segment_filename', 'clip%03d.m4s', 'index.m3u8'],
+                    '-hls_segment_options', 'video_track_timescale=60000',
+                    '-hls_fmp4_init_filename', 'init60k.mp4',
+                    '-hls_time', '4', '-hls_segment_filename', 'part%03d.m4s', 'index.m3u8'],
                    cwd=folder, check=True)
 
 
@@ -30,10 +34,10 @@ def boundaries(folder):
 
 def rendition(folder, size, fps, times):
     lengths = [b - a for a, b in zip([0] + times, times)]
-    sizes = [(folder / f'clip{i:03}.m4s').stat().st_size for i in range(len(times))]
+    sizes = [(folder / f'part{i:03}.m4s').stat().st_size for i in range(len(times))]
     peak = max(8 * n / dur for n, dur in zip(sizes, lengths) if dur >= 1)
     average = sum(sizes) * 8 / times[-1]
-    init = (folder / 'init.mp4').read_bytes()
+    init = (folder / 'init60k.mp4').read_bytes()
     start = init.index(b'avcC') + 5
     codec = init[start:start + 3].hex()
     return (f'#EXT-X-STREAM-INF:BANDWIDTH={int(peak + 1)},AVERAGE-BANDWIDTH={int(average)},'
