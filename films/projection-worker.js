@@ -18,9 +18,9 @@ function readBlock(n,s) {
   if(!blocks.has(n)){
     if(blocks.size>=6)blocks.delete(blocks.keys().next().value);
     const block=(async()=>{
-      const start=n*(s.chunk+28),length=Math.min(s.size-n*s.chunk,s.chunk)+28;
-      const r=await fetch('/films/media/2026.bin',{headers:{Range:'bytes='+start+'-'+(start+length-1)}});
-      if(r.status!==206||!r.headers.get('Content-Range')?.startsWith('bytes '+start+'-'))throw Error('Range required');
+      const length=Math.min(s.size-n*s.chunk,s.chunk)+28;
+      const r=await fetch('/films/media/locked-'+String(n).padStart(3,'0')+'.bin');
+      if(!r.ok)throw Error('Missing segment');
       const data=new Uint8Array(await r.arrayBuffer());
       if(data.length!==length)throw Error('Short read');
       const aad=new TextEncoder().encode('2026/'+n*s.chunk);

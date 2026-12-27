@@ -7,7 +7,7 @@ const write=(k,v)=>{try{localStorage.setItem('screening/'+k,v)}catch{}};
 const notice=s=>{$('notice').textContent=s;$('notice').hidden=!s};
 const items=await fetch(root.dataset.program,{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error();return r.json()});
 const premiere=items.find(f=>f.lock), release=Date.parse(premiere?.lock.date);
-let selected, ready=false, timer, unlocking=false, frame=0, blob, launched=false, pending, playing=false, tries=0;
+let selected, ready=false, timer, unlocking=false, frame=0, blob, launched=false, pending, playing=false, tries=0, stream;
 const locked=f=>!!f.lock&&!ready;
 const last=f=>{const n=Number(read(f.year));return n>5&&n<f.seconds-6?n:0};
 function updateLabel(f){
@@ -47,7 +47,7 @@ function menu(open){
 }
 function choose(f,scroll=false){
  remember();frame++;launched=false;playing=false;
- pending?.abort();pending=null;movie.pause();movie.removeAttribute('src');movie.load();
+ pending?.abort();pending=null;stream?.destroy();stream=null;movie.pause();movie.removeAttribute('src');movie.load();
  if(blob){URL.revokeObjectURL(blob);blob=null}
  selected=f;notice('');menu(false);$('play').disabled=false;$('screen').classList.remove('premiere-open');
  for(const i of items)i.button.setAttribute('aria-pressed',String(i===f));
@@ -67,9 +67,8 @@ function focusScreen(){
 async function fallback(f,signal){
  const {size,chunk}=f.lock, pieces=[];
  for(let offset=0,n=0;offset<size;offset+=chunk,n++){
-   const a=n*(chunk+28),b=a+Math.min(size-offset,chunk)+27;
-   const r=await fetch(path+f.media,{headers:{Range:'bytes='+a+'-'+b},signal});
-   if(r.status!==206)throw Error('Range');
+   const r=await fetch(path+'locked-'+String(n).padStart(3,'0')+'.bin',{signal});
+   if(!r.ok)throw Error('Missing segment');
    const data=new Uint8Array(await r.arrayBuffer());
    const additionalData=new TextEncoder().encode('2026/'+offset);
    pieces.push(await crypto.subtle.decrypt({name:'AES-GCM',iv:data.subarray(0,12),additionalData},f.key,data.subarray(12)));
@@ -101,9 +100,17 @@ async function start(at){
   if(!launched){
     pending=new AbortController();$('play').disabled=true;
     if(f.lock)notice('正在准备跨年场…');
-    const url=f.lock?await premiereURL(f,pending.signal):path+f.media;
+    const url=f.lock?await premiereURL(f,pending.signal):path+f.year+'/index.m3u8';
     if(token!==frame)return;
-    movie.src=url;launched=true;pending=null;$('play').disabled=false;
+    if(!f.lock&&window.Hls?.isSupported()){
+      stream?.destroy();
+      stream=new Hls({startPosition:at,maxBufferLength:22,backBufferLength:22});
+      stream.on(Hls.Events.ERROR,(_,e)=>{
+       if(e.fatal&&token===frame){stream?.destroy();stream=null;launched=false;entrance();notice('影片加载失败，请重新播放。')}
+      });
+      stream.attachMedia(movie);stream.loadSource(url);
+    }else movie.src=url;
+    launched=true;pending=null;$('play').disabled=false;
   }
   notice('');$('screen').hidden=true;movie.hidden=false;
   movie.currentTime=at;

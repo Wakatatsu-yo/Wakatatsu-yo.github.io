@@ -24,6 +24,12 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/site"
           git archive HEAD -- . ':!.github' | tar xf - -C "$RUNNER_TEMP/site"
+      - name: Install the media segmenter
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - name: Assemble selected films and verify each file
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,3 +52,5 @@ jobs:
       - name: Publish
         uses: actions/deploy-pages@v4
         id: deployment
+        with:
+          timeout: 1200000

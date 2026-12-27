@@ -63,5 +63,22 @@ for name,pieces in plan.items():
     if digest.hexdigest() != expected[name]:
         raise RuntimeError('Checksum mismatch for '+name)
     print('Verified',name)
+    movie = dest / name
+    if name.endswith('.mp4'):
+        folder = dest / name[:4]
+        folder.mkdir()
+        subprocess.run(['ffmpeg','-nostdin','-loglevel','error','-i',str(movie.resolve()),
+                        '-map','0:v:0','-map','0:a:0','-c','copy','-map_metadata','-1',
+                        '-f','hls','-hls_segment_type','fmp4','-hls_playlist_type','vod',
+                        '-hls_time','7','-hls_segment_filename','clip%03d.m4s','index.m3u8'],
+                       cwd=folder,check=True)
+        movie.unlink()
+    elif name=='2026.bin':
+        with movie.open('rb') as data:
+            i = 0
+            while block := data.read(1048576 + 28):
+                (dest / ('locked-%03d.bin'%i)).write_bytes(block)
+                i += 1
+        movie.unlink()
 if sum(p.stat().st_size for p in root.rglob('*') if p.is_file()) >= 1000000000:
     raise RuntimeError('Site too large to publish')
